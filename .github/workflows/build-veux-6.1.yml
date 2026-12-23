@@ -74,6 +74,45 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             DTC_FLAGS="-@" \
             Image modules dtbs
+      - name: Build out-of-tree boot modules
+        run: |
+          export PATH="$HOME/clang/bin:$PATH"
+          KSRC="$(pwd)"
+          MODS="$HOME/sm6375-modules/qcom/opensource"
+          mkdir -p dist/ext_modules
+
+          # 1. mm-drivers/hw_fence (symbol dependency untuk GPU)
+          if [ -d "$MODS/mm-drivers/hw_fence" ]; then
+            make -j"$(nproc)" -C "$KSRC/out" M="$MODS/mm-drivers/hw_fence" \
+              ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+              modules || true
+          fi
+
+          # 2. display-drivers
+          make -j"$(nproc)" -C "$KSRC/out" M="$MODS/display-drivers" \
+            ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            DISPLAY_ROOT="$MODS/display-drivers" \
+            CONFIG_DRM_MSM=m \
+            modules || true
+
+          # 3. graphics-kernel (Adreno GPU)
+          EXTRA_SYMS=""
+          [ -f "$MODS/mm-drivers/hw_fence/Module.symvers" ] && EXTRA_SYMS="KBUILD_EXTRA_SYMBOLS=$MODS/mm-drivers/hw_fence/Module.symvers"
+          make -j"$(nproc)" -C "$KSRC/out" M="$MODS/graphics-kernel" \
+            ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            CONFIG_QCOM_KGSL=m BOARD_PLATFORM=blair MODNAME=msm_kgsl \
+            KGSL_PATH="$MODS/graphics-kernel" $EXTRA_SYMS \
+            modules || true
+
+          # 4. touch-drivers
+          make -j"$(nproc)" -C "$KSRC/out" M="$MODS/touch-drivers" \
+            ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            TOUCH_ROOT="$MODS/touch-drivers" MODNAME=touch_dlkm \
+            modules || true
+
+          find "$MODS" -name "*.ko" -exec cp {} dist/ext_modules/ \;
+          echo "EXT KO count: $(ls dist/ext_modules | wc -l)"
+          ls -lh dist/ext_modules/
 
       - name: Stage artifacts
         run: |
