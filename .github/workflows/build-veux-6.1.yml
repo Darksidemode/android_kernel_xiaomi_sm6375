@@ -23,6 +23,7 @@ jobs:
           if ! grep -q "vendor" arch/arm64/boot/dts/Makefile; then
             echo "subdir-y += vendor" >> arch/arm64/boot/dts/Makefile
           fi
+
       - name: Clone SM6375 modules headers (dt-bindings)
         run: |
           git clone --depth=1 -b lineage-24.0 \
@@ -32,8 +33,6 @@ jobs:
           find "$HOME/sm6375-modules" -type d -name "dt-bindings" | while read -r d; do
             cp -rn "$d"/. include/dt-bindings/
           done
-          find "$HOME/sm6375-modules" -type f -name "msm-camera.h"
-          find include/dt-bindings -maxdepth 2 -name "*msm*" -o -name "*camera*" | head -n 20
 
       - name: Free disk space
         run: |
@@ -74,6 +73,7 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             DTC_FLAGS="-@" \
             Image modules dtbs
+
       - name: Build out-of-tree boot modules
         run: |
           export PATH="$HOME/clang/bin:$PATH"
@@ -81,36 +81,31 @@ jobs:
           MODS="$HOME/sm6375-modules/qcom/opensource"
           mkdir -p dist/ext_modules
 
-          # 1. mm-drivers/hw_fence (symbol dependency untuk GPU)
-          if [ -d "$MODS/mm-drivers/hw_fence" ]; then
-            make -j"$(nproc)" -C "$KSRC/out" M="$MODS/mm-drivers/hw_fence" \
-              ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
-              modules || true
-          fi
-
-          # 2. display-drivers
+          # 1. display-drivers (msm_drm.ko)
           make -j"$(nproc)" -C "$KSRC/out" M="$MODS/display-drivers" \
             ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            KERNEL_SRC="$KSRC" \
             DISPLAY_ROOT="$MODS/display-drivers" \
             CONFIG_DRM_MSM=m \
             modules || true
 
-          # 3. graphics-kernel (Adreno GPU)
-          EXTRA_SYMS=""
-          [ -f "$MODS/mm-drivers/hw_fence/Module.symvers" ] && EXTRA_SYMS="KBUILD_EXTRA_SYMBOLS=$MODS/mm-drivers/hw_fence/Module.symvers"
+          # 2. graphics-kernel (msm_kgsl.ko)
           make -j"$(nproc)" -C "$KSRC/out" M="$MODS/graphics-kernel" \
             ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            KERNEL_SRC="$KSRC" \
             CONFIG_QCOM_KGSL=m BOARD_PLATFORM=blair MODNAME=msm_kgsl \
-            KGSL_PATH="$MODS/graphics-kernel" $EXTRA_SYMS \
+            KGSL_PATH="$MODS/graphics-kernel" \
             modules || true
 
-          # 4. touch-drivers
+          # 3. touch-drivers
           make -j"$(nproc)" -C "$KSRC/out" M="$MODS/touch-drivers" \
             ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            KERNEL_SRC="$KSRC" \
             TOUCH_ROOT="$MODS/touch-drivers" MODNAME=touch_dlkm \
             modules || true
 
           find "$MODS" -name "*.ko" -exec cp {} dist/ext_modules/ \;
+          llvm-strip --strip-debug dist/ext_modules/*.ko || true
           echo "EXT KO count: $(ls dist/ext_modules | wc -l)"
           ls -lh dist/ext_modules/
 
@@ -128,7 +123,6 @@ jobs:
             modules_install
           rm -f dist/modules/lib/modules/*/build dist/modules/lib/modules/*/source
           du -sh dist/*
-          ls -lh dist/dtbs/ | head -n 40
           echo "DTB/DTBO count: $(ls dist/dtbs | wc -l)"
           echo "KO count: $(find dist/modules -name '*.ko' | wc -l)"
 
