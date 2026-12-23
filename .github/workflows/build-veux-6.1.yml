@@ -23,6 +23,17 @@ jobs:
           if ! grep -q "vendor" arch/arm64/boot/dts/Makefile; then
             echo "subdir-y += vendor" >> arch/arm64/boot/dts/Makefile
           fi
+      - name: Clone SM6375 modules headers (dt-bindings)
+        run: |
+          git clone --depth=1 -b lineage-24.0 \
+            https://github.com/Onefac/android_kernel_xiaomi_sm6375-modules.git \
+            "$HOME/sm6375-modules"
+          mkdir -p include/dt-bindings
+          find "$HOME/sm6375-modules" -type d -name "dt-bindings" | while read -r d; do
+            cp -rn "$d"/. include/dt-bindings/
+          done
+          find "$HOME/sm6375-modules" -type f -name "msm-camera.h"
+          find include/dt-bindings -maxdepth 2 -name "*msm*" -o -name "*camera*" | head -n 20
 
       - name: Free disk space
         run: |
