@@ -1,0 +1,75 @@
+name: Build Kernel 6.1 (blair + veux)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          df -h
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex git kmod \
+            libelf-dev libncurses-dev libssl-dev libxml2 lz4 python3 \
+            rsync tar unzip xz-utils zstd device-tree-compiler
+
+      - name: Download AOSP Clang r487747c
+        run: |
+          mkdir -p "$HOME/clang"
+          curl -fsSL \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz" \
+            | tar -xz -C "$HOME/clang"
+          "$HOME/clang/bin/clang" --version
+
+      - name: Merge defconfig (GKI + blair + veux)
+        run: |
+          export ARCH=arm64
+          export PATH="$HOME/clang/bin:$PATH"
+          mkdir -p out
+          KCONFIG_CONFIG=out/.config ./scripts/kconfig/merge_config.sh -m -r \
+            arch/arm64/configs/gki_defconfig \
+            arch/arm64/configs/vendor/blair_GKI.config \
+            arch/arm64/configs/vendor/veux_GKI.config
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+
+      - name: Build Image, modules, dtbs
+        run: |
+          export PATH="$HOME/clang/bin:$PATH"
+          make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            DTC_FLAGS="-@" \
+            Image modules dtbs
+
+      - name: Stage artifacts
+        run: |
+          mkdir -p dist/dtbs dist/modules
+          cp out/arch/arm64/boot/Image dist/
+          find out/arch/arm64/boot/dts -type f \( -name "*.dtb" -o -name "*.dtbo" \) -exec cp {} dist/dtbs/ \;
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            INSTALL_MOD_PATH="$(pwd)/dist/modules" \
+            INSTALL_MOD_STRIP=1 \
+            modules_install
+          ls -lh dist/
+          echo "DTB/DTBO count: $(ls dist/dtbs | wc -l)"
+          echo "KO count: $(find dist/modules -name '*.ko' | wc -l)"
+
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: veux-6.1-blair-gki
+          path: dist/
+          retention-days: 7
