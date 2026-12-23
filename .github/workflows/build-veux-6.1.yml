@@ -14,6 +14,16 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Clone SM6375 devicetrees
+        run: |
+          rm -rf arch/arm64/boot/dts/vendor
+          git clone --depth=1 -b lineage-24.0 \
+            https://github.com/Onefac/android_kernel_xiaomi_sm6375-devicetrees.git \
+            arch/arm64/boot/dts/vendor
+          if ! grep -q "vendor" arch/arm64/boot/dts/Makefile; then
+            echo "subdir-y += vendor" >> arch/arm64/boot/dts/Makefile
+          fi
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
@@ -22,7 +32,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-                    sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache cpio curl dwarves flex git kmod \
             libelf-dev libncurses-dev libssl-dev libxml2 lz4 python3 \
             rsync tar unzip xz-utils zstd device-tree-compiler
@@ -59,14 +69,16 @@ jobs:
           export PATH="$HOME/clang/bin:$PATH"
           mkdir -p dist/dtbs dist/modules
           cp out/arch/arm64/boot/Image dist/
-          find out/arch/arm64/boot/dts -type f \( -name "*.dtb" -o -name "*.dtbo" \) -exec cp {} dist/dtbs/ \;
+          find out/arch/arm64/boot/dts/vendor -type f \
+            \( -name "*blair*.dtb" -o -name "*blair*.dtbo" -o -name "*holi*.dtb" -o -name "*holi*.dtbo" -o -name "*veux*.dtb" -o -name "*veux*.dtbo" \) \
+            -exec cp {} dist/dtbs/ \; 2>/dev/null || true
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             INSTALL_MOD_PATH="$(pwd)/dist/modules" \
             INSTALL_MOD_STRIP=1 \
             modules_install
           rm -f dist/modules/lib/modules/*/build dist/modules/lib/modules/*/source
           du -sh dist/*
-          ls -lh dist/
+          ls -lh dist/dtbs/ | head -n 40
           echo "DTB/DTBO count: $(ls dist/dtbs | wc -l)"
           echo "KO count: $(find dist/modules -name '*.ko' | wc -l)"
 
