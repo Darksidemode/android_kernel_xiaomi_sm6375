@@ -64,6 +64,8 @@ jobs:
             INSTALL_MOD_PATH="$(pwd)/dist/modules" \
             INSTALL_MOD_STRIP=1 \
             modules_install
+          rm -f dist/modules/lib/modules/*/build dist/modules/lib/modules/*/source
+          du -sh dist/*
           ls -lh dist/
           echo "DTB/DTBO count: $(ls dist/dtbs | wc -l)"
           echo "KO count: $(find dist/modules -name '*.ko' | wc -l)"
