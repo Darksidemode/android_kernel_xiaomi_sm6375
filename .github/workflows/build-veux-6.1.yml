@@ -56,6 +56,7 @@ jobs:
 
       - name: Stage artifacts
         run: |
+          export PATH="$HOME/clang/bin:$PATH"
           mkdir -p dist/dtbs dist/modules
           cp out/arch/arm64/boot/Image dist/
           find out/arch/arm64/boot/dts -type f \( -name "*.dtb" -o -name "*.dtbo" \) -exec cp {} dist/dtbs/ \;
