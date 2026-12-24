@@ -1,6 +1,9 @@
 name: veux HyperOS 4 Port (Audit & Repack)
 
 on:
+  push:
+    paths:
+      - ".github/workflows/veux-hos4-port.yml"
   workflow_dispatch:
     inputs:
       base_gdrive_id:
@@ -54,9 +57,9 @@ jobs:
 
       - name: Download base.zip & donor_kunzite.zip
         env:
-          BASE_ID: ${{ inputs.base_gdrive_id }}
-          DONOR_URL: ${{ inputs.donor_url }}
-          DONOR_MD5: ${{ inputs.donor_md5 }}
+          BASE_ID: ${{ inputs.base_gdrive_id || '1GYKYmQcAtReEY99MbkkflPXs0cD3Dv5G' }}
+          DONOR_URL: ${{ inputs.donor_url || 'https://bigota.d.miui.com/OS4.0.9.0.XPQMIXM/kunzite_global-ota_full-OS4.0.9.0.XPQMIXM-user-17.0-0071ea1612.zip' }}
+          DONOR_MD5: ${{ inputs.donor_md5 || '0071ea1612911d6aa70667298d41d3bc' }}
         run: |
           mkdir -p "$RUNNER_TEMP/work/downloads" "$RUNNER_TEMP/work/out"
           cd "$RUNNER_TEMP/work/downloads"
@@ -90,7 +93,7 @@ jobs:
           cat "$OUT"
 
       - name: Extract payloads & free zips immediately
-        if: inputs.mode == 'audit_only'
+        if: github.event_name == 'push' || inputs.mode == 'audit_only'
         run: |
           WORK="$RUNNER_TEMP/work"
           OUT="$WORK/out/audit_report.txt"
