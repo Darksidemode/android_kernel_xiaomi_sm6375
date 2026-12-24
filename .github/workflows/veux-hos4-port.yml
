@@ -1,0 +1,134 @@
+name: veux HyperOS 4 Port (Audit & Repack)
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_gdrive_id:
+        description: "Google Drive ID for base veux ROM (HOS3 3.0.316.0)"
+        required: true
+        default: "1GYKYmQcAtReEY99MbkkflPXs0cD3Dv5G"
+      donor_url:
+        description: "Direct URL for donor kunzite_global ROM (OS4.0.9.0.XPQMIXM)"
+        required: true
+        default: "https://bigota.d.miui.com/OS4.0.9.0.XPQMIXM/kunzite_global-ota_full-OS4.0.9.0.XPQMIXM-user-17.0-0071ea1612.zip"
+      donor_md5:
+        description: "Expected MD5 of donor zip (leave blank to skip)"
+        required: false
+        default: "0071ea1612911d6aa70667298d41d3bc"
+      mode:
+        description: "Run mode"
+        type: choice
+        options:
+          - audit_only
+          - inspect_zips
+        default: audit_only
+
+jobs:
+  port-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Maximize free disk space (~40GB+ free)
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/.ghcup
+          sudo docker image prune --all --force || true
+          sudo apt-get clean
+          df -h
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            aria2 unzip p7zip-full zstd lz4 jq file \
+            android-sdk-libsparse-utils erofs-utils e2fsprogs curl
+          pip install -q --upgrade gdown
+
+          PDG_URL="$(curl -fsSL https://api.github.com/repos/ssut/payload-dumper-go/releases/latest \
+            | jq -r '.assets[] | select(.name | test("linux_amd64\\.tar\\.gz$")) | .browser_download_url' \
+            | head -n1)"
+          curl -fsSL "$PDG_URL" | sudo tar -xz -C /usr/local/bin payload-dumper-go
+          sudo chmod +x /usr/local/bin/payload-dumper-go
+          payload-dumper-go -v || true
+
+      - name: Download base.zip & donor_kunzite.zip
+        env:
+          BASE_ID: ${{ inputs.base_gdrive_id }}
+          DONOR_URL: ${{ inputs.donor_url }}
+          DONOR_MD5: ${{ inputs.donor_md5 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/work/downloads" "$RUNNER_TEMP/work/out"
+          cd "$RUNNER_TEMP/work/downloads"
+
+          echo "=== Downloading base.zip ==="
+          gdown "$BASE_ID" -O base.zip
+
+          echo "=== Downloading donor_kunzite.zip ==="
+          aria2c -x 16 -s 16 -c -o donor_kunzite.zip "$DONOR_URL"
+
+          if [ -n "$DONOR_MD5" ]; then
+            echo "${DONOR_MD5}  donor_kunzite.zip" | md5sum -c -
+          fi
+          ls -lh
+          df -h
+
+      - name: Inspect zip layouts
+        run: |
+          OUT="$RUNNER_TEMP/work/out/audit_report.txt"
+          cd "$RUNNER_TEMP/work/downloads"
+          {
+            echo "=== HYPEROS 4 PORT AUDIT (veux) ==="
+            echo "Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            echo ""
+            echo "[1] base.zip contents"
+            unzip -l base.zip | head -n 80
+            echo ""
+            echo "[2] donor_kunzite.zip contents"
+            unzip -l donor_kunzite.zip | head -n 80
+          } > "$OUT"
+          cat "$OUT"
+
+      - name: Extract payloads & free zips immediately
+        if: inputs.mode == 'audit_only'
+        run: |
+          WORK="$RUNNER_TEMP/work"
+          OUT="$WORK/out/audit_report.txt"
+          mkdir -p "$WORK/base/imgs" "$WORK/donor/imgs"
+
+          unzip -q -o "$WORK/downloads/base.zip" 'payload.bin' 'images/*' '*.img' '*.new.dat*' '*.transfer.list' -d "$WORK/base/raw" || true
+          rm -f "$WORK/downloads/base.zip"
+          if [ -f "$WORK/base/raw/payload.bin" ]; then
+            payload-dumper-go -p "vendor,odm,vbmeta,vbmeta_system,boot,dtbo" -o "$WORK/base/imgs" "$WORK/base/raw/payload.bin" || \
+            payload-dumper-go -o "$WORK/base/imgs" "$WORK/base/raw/payload.bin"
+          fi
+          find "$WORK/base/raw" -name '*.img' -exec mv -f {} "$WORK/base/imgs/" \; 2>/dev/null || true
+          rm -rf "$WORK/base/raw"
+
+          unzip -q -o "$WORK/downloads/donor_kunzite.zip" 'payload.bin' -d "$WORK/donor/raw" || true
+          rm -f "$WORK/downloads/donor_kunzite.zip"
+          if [ -f "$WORK/donor/raw/payload.bin" ]; then
+            payload-dumper-go -p "system,system_ext,product,mi_ext" -o "$WORK/donor/imgs" "$WORK/donor/raw/payload.bin"
+          fi
+          rm -rf "$WORK/donor/raw"
+
+          {
+            echo ""
+            echo "[3] Extracted base images"
+            ls -lh "$WORK/base/imgs/"
+            echo ""
+            echo "[4] Extracted donor images"
+            ls -lh "$WORK/donor/imgs/"
+            echo ""
+            echo "[5] Filesystem types"
+            file "$WORK/base/imgs/"*.img "$WORK/donor/imgs/"*.img 2>/dev/null || true
+          } >> "$OUT"
+
+          df -h
+
+      - name: Upload audit report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: veux-hos4-audit
+          path: ${{ runner.temp }}/work/out/audit_report.txt
+          retention-days: 7
